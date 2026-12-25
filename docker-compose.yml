@@ -1,0 +1,117 @@
+name: mailpack
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "5m", max-file: "2" }
+
+services:
+  init:
+    build: ./images/tools
+    image: mailpack/tools
+    restart: "no"
+    command: ["/usr/local/bin/mp-init"]
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+    volumes:
+      - ./data:/data
+      - ./certs:/certs
+      - ./mail:/srv/mail
+
+  postfix:
+    <<: *common
+    build: ./images/postfix
+    image: mailpack/postfix
+    hostname: ${MAIL_HOSTNAME}
+    depends_on:
+      init: { condition: service_completed_successfully }
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+      BREVO_SMTP_LOGIN: ${BREVO_SMTP_LOGIN:-}
+      BREVO_SMTP_KEY: ${BREVO_SMTP_KEY:-}
+    ports:
+      - "${PORT_SMTP}:25"
+      - "${PORT_SMTPS}:465"
+      - "${PORT_SUBMISSION}:587"
+    volumes:
+      - ./data:/data
+      - ./certs:/certs:ro
+      - postfix-spool:/var/spool/postfix
+    mem_limit: 160m
+
+  dovecot:
+    <<: *common
+    build: ./images/dovecot
+    image: mailpack/dovecot
+    hostname: ${MAIL_HOSTNAME}
+    depends_on:
+      init: { condition: service_completed_successfully }
+    ports:
+      - "${PORT_IMAP}:143"
+      - "${PORT_IMAPS}:993"
+    volumes:
+      - ./data:/data
+      - ./mail:/srv/mail
+      - ./certs:/certs:ro
+    mem_limit: 256m
+
+  rspamd:
+    <<: *common
+    build: ./images/rspamd
+    image: mailpack/rspamd
+    depends_on:
+      init: { condition: service_completed_successfully }
+    volumes:
+      - ./data/dkim:/dkim:ro
+    mem_limit: 256m
+
+  # Virusscanner: startes kun ved behov af clamgate og stoppes igen efter en pause
+  clamav:
+    build: ./images/clamav
+    image: mailpack/clamav
+    container_name: mailpack-clamav
+    restart: "no"
+    volumes:
+      - ./data/clamav:/var/lib/clamav
+    mem_limit: 1200m
+
+  clamgate:
+    <<: *common
+    build: ./images/clamgate
+    image: mailpack/clamgate
+    depends_on:
+      - clamav
+    environment:
+      CLAM_CONTAINER: mailpack-clamav
+      IDLE_SECONDS: ${CLAM_IDLE_SECONDS:-600}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 48m
+
+  webmail:
+    <<: *common
+    image: roundcube/roundcubemail:1.6.11-apache
+    depends_on:
+      init: { condition: service_completed_successfully }
+    environment:
+      ROUNDCUBEMAIL_DEFAULT_HOST: ssl://dovecot:993
+      ROUNDCUBEMAIL_DEFAULT_PORT: "993"
+      ROUNDCUBEMAIL_SMTP_SERVER: tls://postfix
+      ROUNDCUBEMAIL_SMTP_PORT: "587"
+      ROUNDCUBEMAIL_DB_TYPE: sqlite
+      ROUNDCUBEMAIL_SKIN: elastic
+      ROUNDCUBEMAIL_PLUGINS: password
+      ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 25M
+    ports:
+      - "${PORT_WEB}:80"
+    volumes:
+      - roundcube-db:/var/roundcube/db
+      - ./images/webmail/mailpack.inc.php:/var/roundcube/config/mailpack.inc.php:ro
+      - ./data:/data
+    mem_limit: 192m
+
+volumes:
+  postfix-spool:
+  roundcube-db:

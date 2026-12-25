@@ -1,0 +1,72 @@
+#!/bin/sh
+# Starter, stopper og tjekker alle Mailpack-tjenester: mp-service start|stop|status
+. "$(dirname "$0")/mp-env.sh"
+
+PHP="$TARGET/usr/sbin/php-fpm8.2"
+pidof_file() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
+
+start() {
+  # Logfilerne skal kunne læses af administratoren (til fejlsøgning)
+  umask 022
+  mkdir -p "$LOG" && chmod 755 "$LOG"
+  "$TARGET/bin/mp-configure" || exit 1
+  umask 022
+  # Dovecot
+  "$TARGET/sbin/dovecot" -c "$ETC/dovecot/dovecot.conf" || echo "dovecot fejlede"
+  # Rspamd
+  "$TARGET/bin/rspamd" -c "$ETC/rspamd/rspamd.conf" -u "$ME" -g "$MYGROUP" >>"$LOG/rspamd-start.log" 2>&1 \
+    || echo "rspamd fejlede"
+  # Virusscanner ved behov
+  if ! pidof_file "$RUN/clamgate.pid"; then
+    CLAM_IDLE_SECONDS=$CLAM_IDLE_SECONDS nohup python3 "$TARGET/bin/clamgate.py" >>"$LOG/clamgate.log" 2>&1 &
+    echo $! > "$RUN/clamgate.pid"
+  fi
+  # Administrationsside (domæner, brugere, aliaser)
+  if ! pidof_file "$RUN/mp-admin.pid"; then
+    ADMIN_LISTEN=$LISTEN_ADDR PORT_ADMIN=$PORT_ADMIN nohup python3 "$TARGET/bin/mp-admin.py" >>"$LOG/mp-admin.log" 2>&1 &
+    echo $! > "$RUN/mp-admin.pid"
+  fi
+  # Postfix (uden root: master køres direkte)
+  "$TARGET/usr/sbin/postfix" -c "$ETC/postfix" set-permissions >/dev/null 2>&1
+  {
+    echo "== $(date) bruger: $(id)"
+    echo "== opsaetning"; "$TARGET/usr/sbin/postconf" -c "$ETC/postfix" -n 2>&1 | head -40
+    echo "== koeoe-mapper"; ls -ld "$VAR/spool/postfix" "$VAR/spool/postfix/"* 2>&1 | head -20
+    echo "== start"
+  } > "$LOG/postfix-start.log" 2>&1
+  LD_PRELOAD="$TARGET/lib/mpshim.so" "$TARGET/usr/lib/postfix/sbin/master" -c "$ETC/postfix" -w >> "$LOG/postfix-start.log" 2>&1
+  echo "master rc=$?" >> "$LOG/postfix-start.log"
+  sleep 2
+  ps -u "$MYUID" -o pid,args 2>&1 | grep -E 'postfix|sbin/(master|qmgr|smtpd|pickup)' | grep -v grep >> "$LOG/postfix-start.log" 2>&1
+  [ -f "$VAR/spool/postfix/pid/master.pid" ] || echo "postfix fejlede (ingen master.pid)" >> "$LOG/postfix-start.log"
+  # Webmail
+  "$PHP" -y "$ETC/php-fpm.conf" -c "$ETC/php.ini" || echo "php-fpm fejlede"
+  "$TARGET/usr/sbin/nginx" -c "$ETC/nginx.conf" -e "$LOG/nginx-error.log" || echo "nginx fejlede"
+}
+
+stop() {
+  [ -f "$RUN/nginx.pid" ] && kill "$(cat "$RUN/nginx.pid")" 2>/dev/null
+  [ -f "$RUN/php-fpm.pid" ] && kill "$(cat "$RUN/php-fpm.pid")" 2>/dev/null
+  "$TARGET/usr/lib/postfix/sbin/master" -c "$ETC/postfix" -t 2>/dev/null
+  [ -f "$VAR/spool/postfix/pid/master.pid" ] && kill "$(cat "$VAR/spool/postfix/pid/master.pid")" 2>/dev/null
+  [ -f "$RUN/clamgate.pid" ] && kill "$(cat "$RUN/clamgate.pid")" 2>/dev/null && rm -f "$RUN/clamgate.pid"
+  [ -f "$RUN/mp-admin.pid" ] && kill "$(cat "$RUN/mp-admin.pid")" 2>/dev/null && rm -f "$RUN/mp-admin.pid"
+  [ -f "$RUN/rspamd.pid" ] && kill "$(cat "$RUN/rspamd.pid")" 2>/dev/null
+  "$TARGET/bin/doveadm" -c "$ETC/dovecot/dovecot.conf" stop 2>/dev/null
+}
+
+status() {
+  ok=0
+  pidof_file "$RUN/dovecot/master.pid" || ok=1
+  pidof_file "$VAR/spool/postfix/pid/master.pid" || ok=1
+  pidof_file "$RUN/rspamd.pid" || ok=1
+  pidof_file "$RUN/nginx.pid" || ok=1
+  exit $ok
+}
+
+case "$1" in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  *) echo "brug: $0 start|stop|status"; exit 1 ;;
+esac

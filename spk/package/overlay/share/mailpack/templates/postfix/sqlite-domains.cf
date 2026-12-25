@@ -1,0 +1,2 @@
+dbpath = @DATA@/mailpack.sqlite
+query = SELECT domain FROM domains WHERE domain = '%s'

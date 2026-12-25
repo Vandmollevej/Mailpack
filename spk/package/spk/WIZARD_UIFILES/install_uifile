@@ -1,0 +1,97 @@
+[{
+	"step_title": "Mailpack-indstillinger",
+	"items": [{
+		"type": "textfield",
+		"desc": "Mailserverens fulde navn og hoveddomæne",
+		"subitems": [{
+			"key": "pkgwizard_hostname",
+			"desc": "Servernavn",
+			"defaultValue": "mail.example.com",
+			"validator": {
+				"allowBlank": false
+			}
+		}, {
+			"key": "pkgwizard_domain",
+			"desc": "Hoveddomæne",
+			"defaultValue": "example.com",
+			"validator": {
+				"allowBlank": false
+			}
+		}]
+	}, {
+		"type": "textfield",
+		"desc": "Port til webmail",
+		"subitems": [{
+			"key": "pkgwizard_webport",
+			"desc": "Webmail-port",
+			"defaultValue": "8088",
+			"validator": {
+				"allowBlank": false
+			}
+		}]
+	}]
+}, {
+	"step_title": "Porte",
+	"items": [{
+		"type": "textfield",
+		"desc": "Mailporte. Mailpack kører på høje porte. Standardportene (25, 587, 465, 143, 993) ledes over til dem af en opgave i DSM Opgaveplanlægger.",
+		"subitems": [{
+			"key": "pkgwizard_port_smtp",
+			"desc": "SMTP (indkommende mail)",
+			"defaultValue": "2525",
+			"validator": {
+				"allowBlank": false
+			}
+		}, {
+			"key": "pkgwizard_port_submission",
+			"desc": "Afsendelse (STARTTLS)",
+			"defaultValue": "5587",
+			"validator": {
+				"allowBlank": false
+			}
+		}, {
+			"key": "pkgwizard_port_smtps",
+			"desc": "Afsendelse (SSL)",
+			"defaultValue": "4465",
+			"validator": {
+				"allowBlank": false
+			}
+		}, {
+			"key": "pkgwizard_port_imap",
+			"desc": "IMAP (STARTTLS)",
+			"defaultValue": "1143",
+			"validator": {
+				"allowBlank": false
+			}
+		}, {
+			"key": "pkgwizard_port_imaps",
+			"desc": "IMAP (SSL)",
+			"defaultValue": "9993",
+			"validator": {
+				"allowBlank": false
+			}
+		}]
+	}]
+}, {
+	"step_title": "Udgående mail (valgfrit)",
+	"items": [{
+		"type": "textfield",
+		"desc": "SMTP-relay til udgående mail. Lad felterne stå tomme for at sende direkte.",
+		"subitems": [{
+			"key": "pkgwizard_relay_host",
+			"desc": "Relay-server",
+			"defaultValue": ""
+		}, {
+			"key": "pkgwizard_relay_login",
+			"desc": "Relay-login",
+			"defaultValue": ""
+		}]
+	}, {
+		"type": "password",
+		"desc": "Adgangskode eller nøgle til relay",
+		"subitems": [{
+			"key": "pkgwizard_relay_key",
+			"desc": "Relay-nøgle"
+		}]
+	}]
+}]

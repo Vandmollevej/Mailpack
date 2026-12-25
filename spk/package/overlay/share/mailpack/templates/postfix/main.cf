@@ -1,0 +1,88 @@
+compatibility_level = 3.7
+config_directory = @ETC@/postfix
+queue_directory = @VAR@/spool/postfix
+data_directory = @VAR@/data/postfix
+command_directory = @TARGET@/usr/sbin
+daemon_directory = @TARGET@/usr/lib/postfix/sbin
+meta_directory = @ETC@/postfix
+shlib_directory = @TARGET@/usr/lib/postfix
+sendmail_path = @TARGET@/usr/sbin/sendmail
+newaliases_path = @TARGET@/usr/bin/newaliases
+mailq_path = @TARGET@/usr/bin/mailq
+mail_owner = @ME@
+setgid_group = @SETGID_GROUP@
+maillog_file = @VAR@/log/postfix.log
+maillog_file_prefixes = /var, /volume1, /volume2, /tmp, /dev/stdout, /dev/stderr
+import_environment = MAIL_CONFIG MAIL_DEBUG MAIL_LOGTAG TZ LANG=C LD_PRELOAD=@TARGET@/lib/mpshim.so SASL_PATH=@TARGET@/usr/lib/x86_64-linux-gnu/sasl2
+myhostname = @HOSTNAME_FQDN@
+mydomain = @MAIL_DOMAIN@
+myorigin = $mydomain
+inet_interfaces = all
+inet_protocols = ipv4
+mynetworks_style = host
+mydestination =
+local_recipient_maps =
+alias_maps =
+alias_database =
+smtpd_banner = $myhostname ESMTP
+disable_vrfy_command = yes
+smtpd_helo_required = yes
+smtputf8_enable = yes
+message_size_limit = 26214400
+mailbox_size_limit = 0
+maximal_queue_lifetime = 62h
+bounce_queue_lifetime = 62h
+smtpd_recipient_limit = 20
+hopcount_limit = 50
+biff = no
+append_dot_mydomain = no
+authorized_submit_users =
+authorized_mailq_users =
+
+# Virtuelle domæner, postkasser og aliaser (database delt med Dovecot og webmail)
+virtual_mailbox_domains = texthash:@ETC@/postfix/vdomains
+virtual_mailbox_maps = texthash:@ETC@/postfix/vmailbox
+virtual_alias_maps = texthash:@ETC@/postfix/valias
+virtual_transport = lmtp:inet:127.0.0.1:10024
+
+# TLS
+smtpd_tls_cert_file = @CERT_POSTFIX@
+smtpd_tls_key_file = @KEY_POSTFIX@
+smtpd_tls_security_level = may
+smtpd_tls_auth_only = yes
+smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_ciphers = high
+smtpd_tls_mandatory_ciphers = high
+smtpd_tls_received_header = yes
+smtp_tls_security_level = may
+smtp_tls_protocols = >=TLSv1.2
+smtp_tls_CApath = /etc/ssl/certs
+tls_ssl_options = no_compression
+
+# Login via Dovecot
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = inet:127.0.0.1:12345
+smtpd_sasl_auth_enable = no
+smtpd_sender_login_maps = texthash:@ETC@/postfix/sender_login
+smtpd_sender_restrictions = reject_non_fqdn_sender, reject_unknown_sender_domain
+smtpd_relay_restrictions = permit_sasl_authenticated, reject_unauth_destination
+smtpd_recipient_restrictions = permit_sasl_authenticated, reject_non_fqdn_recipient, reject_unauth_destination, reject_unknown_recipient_domain
+smtpd_helo_restrictions = reject_invalid_helo_hostname, reject_non_fqdn_helo_hostname
+smtpd_forbid_bare_newline = normalize
+
+# Spamfilter og DKIM-signering (Rspamd)
+smtpd_milters = inet:127.0.0.1:11432
+non_smtpd_milters = $smtpd_milters
+milter_protocol = 6
+milter_default_action = tempfail
+milter_mail_macros = i {mail_addr} {client_addr} {client_name} {auth_authen}
+
+# Udgående SMTP-login: først afsenderens egen SMTP-konto (mailadresse, så @domæne), ellers standardkontoen
+smtp_sasl_auth_enable = yes
+smtp_sasl_password_maps = texthash:@ETC@/postfix/sasl_passwd
+smtp_sasl_security_options = noanonymous
+smtp_sender_dependent_authentication = yes
+sender_dependent_default_transport_maps = texthash:@ETC@/postfix/sender_transport
+
+@RELAY_CONFIG@

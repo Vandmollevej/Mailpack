@@ -1,0 +1,140 @@
+#!/bin/sh
+# Opretter mapper og skriver al konfiguration ud fra skabelonerne. Køres ved hver start.
+. "$(dirname "$0")/mp-env.sh"
+T=$TARGET/share/mailpack/templates
+umask 022
+
+mkdir -p "$ETC/postfix" "$ETC/dovecot/sieve" "$ETC/rspamd/local.d" "$ETC/clamav" "$ETC/roundcube" \
+  "$RUN/dovecot" "$LOG" "$DATA/postfix" "$DATA/dovecot" "$DATA/rspamd" "$DATA/clamav" \
+  "$VAR/spool/postfix" "$VAR/tmp/nginx" "$VAR/tmp/sessions" "$VAR/tmp/roundcube" \
+  "$VAR/dkim" "$VAR/certs" "$MAILDIR_ROOT"
+
+# Tilfældig nøgle til webmail (oprettes én gang)
+[ -f "$DATA/deskey" ] || head -c 18 /dev/urandom | base64 | tr -d '/+=\n' | cut -c1-24 > "$DATA/deskey"
+DES_KEY=$(cat "$DATA/deskey")
+
+# Postfix kræver en gruppe, der er forskellig fra brugerens egen primære gruppe
+SETGID_GROUP=""
+for g in users administrators nobody nogroup; do
+  gid=$(awk -F: -v g="$g" '$1 == g {print $3}' /etc/group)
+  if [ -n "$gid" ] && [ "$gid" != "$MYGID" ]; then SETGID_GROUP=$g; break; fi
+done
+
+# Udgående relay (fx Brevo)
+# Standardkontoen skrives til sasl_passwd.default; `mp maps` lægger den i sasl_passwd sammen med
+# de SMTP-konti, der er valgt pr. afsender på administrationssiden.
+RELAY_CONFIG=""
+if [ -n "$RELAY_HOST" ] && [ -n "$RELAY_LOGIN" ] && [ -n "$RELAY_KEY" ]; then
+  ( umask 077; printf '%s %s:%s\n' "$RELAY_HOST" "$RELAY_LOGIN" "$RELAY_KEY" > "$ETC/postfix/sasl_passwd.default" )
+  RELAY_CONFIG="relayhost = $RELAY_HOST
+smtp_tls_security_level = encrypt"
+else
+  rm -f "$ETC/postfix/sasl_passwd.default"
+fi
+
+render() { # skabelon mål
+  sed -e "s|@TARGET@|$TARGET|g" -e "s|@VAR@|$VAR|g" -e "s|@ETC@|$ETC|g" -e "s|@RUN@|$RUN|g" \
+      -e "s|@LOG@|$LOG|g" -e "s|@DATA@|$DATA|g" -e "s|@ME@|$ME|g" -e "s|@MYGROUP@|$MYGROUP|g" -e "s|@SETGID_GROUP@|$SETGID_GROUP|g" \
+      -e "s|@MYUID@|$MYUID|g" -e "s|@MYGID@|$MYGID|g" -e "s|@MAILDIR_ROOT@|$MAILDIR_ROOT|g" \
+      -e "s|@HOSTNAME_FQDN@|$HOSTNAME_FQDN|g" -e "s|@MAIL_DOMAIN@|$MAIL_DOMAIN|g" \
+      -e "s|@LISTEN_ADDR@|$LISTEN_ADDR|g" -e "s|@WEB_LISTEN@|$LISTEN_ADDR|g" \
+      -e "s|@PORT_SMTP@|$PORT_SMTP|g" -e "s|@PORT_SMTPS@|$PORT_SMTPS|g" \
+      -e "s|@PORT_SUBMISSION@|$PORT_SUBMISSION|g" -e "s|@PORT_IMAP@|$PORT_IMAP|g" \
+      -e "s|@PORT_IMAPS@|$PORT_IMAPS|g" -e "s|@PORT_WEB@|$PORT_WEB|g" \
+      -e "s|@CERT_POSTFIX@|$CERT_POSTFIX|g" -e "s|@KEY_POSTFIX@|$KEY_POSTFIX|g" \
+      -e "s|@CERT_DOVECOT@|$CERT_DOVECOT|g" -e "s|@KEY_DOVECOT@|$KEY_DOVECOT|g" -e "s|@DES_KEY@|$DES_KEY|g" \
+      "$1" > "$2"
+}
+
+# Postfix
+for f in main.cf master.cf; do render "$T/postfix/$f" "$ETC/postfix/$f"; done
+printf '%s\n' "$RELAY_CONFIG" | sed -i -e "/@RELAY_CONFIG@/{r /dev/stdin" -e "d}" "$ETC/postfix/main.cf"
+: > "$ETC/postfix/postfix-files"
+# Postfix' købibliotek (uden root skal vi selv lave mapperne)
+Q=$VAR/spool/postfix
+for d in active bounce corrupt defer deferred flush hold incoming maildrop pid private public saved trace; do
+  mkdir -p "$Q/$d"
+done
+chmod 755 "$Q"
+chmod 700 "$Q/active" "$Q/bounce" "$Q/corrupt" "$Q/defer" "$Q/deferred" "$Q/flush" "$Q/hold" "$Q/incoming" "$Q/saved" "$Q/trace" "$Q/private"
+chmod 710 "$Q/public"
+chmod 730 "$Q/maildrop"
+chmod 755 "$Q/pid"
+
+# Dovecot
+# Hovednøgle til passkey-login: webmailen logger ind som brugeren uden adgangskode, kun fra denne maskine
+if [ ! -s "$ETC/master.secret" ]; then
+  ( umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$ETC/master.secret" )
+fi
+chmod 600 "$ETC/master.secret"
+( umask 077; printf 'mpmaster:{PLAIN}%s::::::allow_nets=127.0.0.1\n' "$(cat "$ETC/master.secret")" > "$ETC/dovecot/master-users" )
+render "$T/dovecot/dovecot.conf" "$ETC/dovecot/dovecot.conf"
+render "$T/dovecot/dovecot-sql.conf.ext" "$ETC/dovecot/dovecot-sql.conf.ext"
+cp "$T/dovecot/spam.sieve" "$ETC/dovecot/sieve/spam.sieve"
+"$TARGET/bin/sievec" "$ETC/dovecot/sieve/spam.sieve" 2>/dev/null
+
+# Rspamd: standardopsætningen kopieres, og stierne ændres så alt peger på vores egen mappe
+rm -rf "$ETC/rspamd"
+mkdir -p "$ETC/rspamd"
+cp -a "$TARGET/etc/rspamd/." "$ETC/rspamd/"
+find "$ETC/rspamd" -type f \( -name '*.conf' -o -name '*.inc' -o -name '*.lua' \) | while read -r f; do
+  sed -i -E -e "s#\\\$\\{?LOCAL_CONFDIR\\}?#$ETC/rspamd#g" -e "s#\\\$\\{?CONFDIR\\}?#$ETC/rspamd#g" \
+         -e "s#\\\$\\{?DBDIR\\}?#$DATA/rspamd#g" -e "s#\\\$\\{?RUNDIR\\}?#$RUN#g" -e "s#\\\$\\{?LOGDIR\\}?#$LOG#g" "$f"
+done
+mkdir -p "$ETC/rspamd/local.d"
+render "$T/rspamd/rspamd.conf.local" "$ETC/rspamd/rspamd.conf.local"
+for f in "$T"/rspamd/local.d/*; do render "$f" "$ETC/rspamd/local.d/$(basename "$f")"; done
+# Rspamd 4 læser vores tilføjelser til modulerne ikke fra local.d, så filerne skrives direkte
+for f in "$T"/rspamd/modules.d/*; do render "$f" "$ETC/rspamd/modules.d/$(basename "$f")"; done
+render "$T/rspamd/settings.conf" "$ETC/rspamd/settings.conf"
+render "$T/rspamd/actions.conf" "$ETC/rspamd/actions.conf"
+rm -f "$ETC/rspamd/local.d/antivirus.conf" "$ETC/rspamd/local.d/milter_headers.conf" \
+      "$ETC/rspamd/local.d/dkim_signing.conf" "$ETC/rspamd/local.d/settings.conf" "$ETC/rspamd/local.d/actions.conf"
+
+# ClamAV
+render "$T/clamav/clamd.conf" "$ETC/clamav/clamd.conf"
+render "$T/clamav/freshclam.conf" "$ETC/clamav/freshclam.conf"
+
+# Webmail
+render "$T/web/nginx.conf" "$ETC/nginx.conf"
+render "$T/web/php-fpm.conf" "$ETC/php-fpm.conf"
+render "$T/web/php.ini" "$ETC/php.ini"
+render "$T/web/roundcube.inc.php" "$ETC/roundcube/config.inc.php"
+
+# Roundcube læser sin standardopsætning fra samme mappe som vores egen
+cp "$TARGET/opt/roundcube/config/defaults.inc.php" "$ETC/roundcube/defaults.inc.php"
+cp "$TARGET/opt/roundcube/config/mimetypes.php" "$ETC/roundcube/mimetypes.php" 2>/dev/null
+
+# Database (domæner, brugere, aliaser) oprettes første gang
+python3 - "$DATA/mailpack.sqlite" <<'EOF'
+import os, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.executescript("""
+CREATE TABLE IF NOT EXISTS domains(domain TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY, password TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS aliases(source TEXT NOT NULL, destination TEXT NOT NULL, PRIMARY KEY(source, destination));
+CREATE TABLE IF NOT EXISTS admins(email TEXT PRIMARY KEY);
+""")
+# Første gang: MAILPACK_ADMIN_EMAIL (hvis sat) må bruge administrationssiden (flere tilføjes med `mp admin add`)
+if not c.execute("SELECT 1 FROM admins").fetchone():
+    admin = os.environ.get("MAILPACK_ADMIN_EMAIL", "")
+    if admin:
+        c.execute("INSERT INTO admins SELECT email FROM users WHERE email=?", (admin,))
+c.commit()
+EOF
+
+# Postfix' opslagsfiler (domæner, postkasser, aliaser) ud fra databasen
+python3 "$TARGET/bin/mp" maps
+
+# Certifikat: lav et selvsigneret første gang, så alt kan starte (udskift med DSM's certifikat)
+if [ ! -f "$SELF_CERT" ] || [ ! -f "$SELF_KEY" ]; then
+  ( umask 077; openssl req -x509 -nodes -newkey rsa:2048 -days 365 -keyout "$SELF_KEY" -out "$SELF_CERT" \
+      -subj "/CN=$HOSTNAME_FQDN" 2>/dev/null )
+fi
+
+# Roundcubes database oprettes første gang
+if [ ! -f "$DATA/roundcube.sqlite" ]; then
+  ROUNDCUBE_CONFIG_DIR="$ETC/roundcube/" "$TARGET/usr/bin/php8.2" -c "$ETC/php.ini" \
+    "$TARGET/opt/roundcube/bin/initdb.sh" --dir "$TARGET/opt/roundcube/SQL" >/dev/null 2>&1
+fi
+exit 0

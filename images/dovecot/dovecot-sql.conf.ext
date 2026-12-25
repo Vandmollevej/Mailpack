@@ -1,0 +1,6 @@
+driver = sqlite
+connect = /data/db/mailpack.sqlite
+default_pass_scheme = SHA512-CRYPT
+password_query = SELECT email AS user, password FROM users WHERE email = '%u' AND active = 1 AND password != ''
+user_query = SELECT 5000 AS uid, 5000 AS gid, '/srv/mail/%d/%n' AS home FROM users WHERE email = '%u' AND active = 1
+iterate_query = SELECT email AS user FROM users WHERE active = 1

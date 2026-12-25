@@ -1,0 +1,13 @@
+{
+	".url": {
+		"SYNO.SDS.Mailpack": {
+			"type": "url",
+			"title": "Mailpack",
+			"icon": "PACKAGE_ICON_256.PNG",
+			"protocol": "http",
+			"port": "8088",
+			"url": "/",
+			"urlTarget": "_syno_mailpack"
+		}
+	}
+}

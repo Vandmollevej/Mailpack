@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Mailpack administration (kør som pakkens bruger):
+  mp list
+  mp domain add|del <domæne>
+  mp user add|passwd|del <email> [adgangskode]
+  mp user reset2fa <email>      (fjerner passkeys og engangskode)
+  mp alias add|del <alias> <modtager>
+  mp admin add|del <email>      (hvem der må bruge administrationssiden)
+  mp smtp add <navn> <server> <port> <brugernavn> <adgangskode>   (udgående SMTP-konto; samme navn = opdatér)
+  mp smtp del <navn>
+  mp sender add <afsender> <navn>   (afsender = navn@domæne.dk eller @domæne.dk; flere kan dele én konto)
+  mp sender del <afsender>
+  mp api-token <ip[,ip,...]>    (nyt token til API-klienten; kun de angivne IP-adresser/net må bruge API'et)
+"""
+import os
+import secrets
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import mplib  # noqa: E402
+from mplib import connect, hash_password, write_maps  # noqa: E402
+
+
+def main(argv):
+    if not argv or argv[0] not in ("list", "domain", "user", "alias", "admin", "maps", "api-token", "smtp", "sender"):
+        print(__doc__)
+        return 1
+    if argv[0] == "api-token":
+        # Opretter VAR/etc/api.json; tokenet vises kun nu (kun hashen gemmes). Giv det til API-klienten.
+        import hashlib
+        import json
+        ips = [x.strip() for x in (argv[1] if len(argv) > 1 else "").split(",") if x.strip()]
+        if not ips:
+            print("Angiv mindst én IP-adresse (eller netværk), som må bruge API'et.")
+            return 1
+        token = secrets.token_urlsafe(32)
+        path = os.path.join(mplib.VAR, "etc", "api.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            json.dump({"token_sha256": hashlib.sha256(token.encode()).hexdigest(), "allowed_ips": ips}, fh)
+        os.chmod(path, 0o600)
+        print("Token (vises kun nu):", token)
+        print("Tilladte IP-adresser:", ", ".join(ips))
+        return 0
+    db = connect()
+    cmd = argv[0]
+    if cmd == "maps":
+        write_maps(db)
+        return 0
+    if cmd == "list":
+        print("-- domæner")
+        for (d,) in db.execute("SELECT domain FROM domains"):
+            print(d)
+        print("-- brugere")
+        for e, p in db.execute("SELECT email, password FROM users"):
+            print(e, "ok" if p else "(ingen adgangskode)")
+        print("-- aliaser")
+        for s, d in db.execute("SELECT source, destination FROM aliases"):
+            print(s, "->", d)
+        print("-- administratorer")
+        for (e,) in db.execute("SELECT email FROM admins"):
+            print(e)
+        print("-- udgående SMTP-konti")
+        for n, h, p, lg in db.execute("SELECT name, host, port, login FROM smtp_accounts ORDER BY name"):
+            print("%s: %s:%d (%s)" % (n, h, p, lg))
+        print("-- afsendere med egen SMTP-konto")
+        for s, a in db.execute("SELECT sender, account FROM smtp_senders ORDER BY sender"):
+            print(s, "->", a)
+        return 0
+    action = argv[1] if len(argv) > 1 else ""
+    if cmd == "domain" and action == "add":
+        db.execute("INSERT OR IGNORE INTO domains VALUES(?)", (argv[2],))
+    elif cmd == "domain" and action == "del":
+        db.execute("DELETE FROM domains WHERE domain=?", (argv[2],))
+    elif cmd == "user" and action in ("add", "passwd"):
+        pw = argv[3] if len(argv) > 3 else secrets.token_urlsafe(9)
+        h = hash_password(pw)
+        if action == "add":
+            db.execute("INSERT INTO users(email,password) VALUES(?,?)", (argv[2], h))
+        else:
+            db.execute("UPDATE users SET password=? WHERE email=?", (h, argv[2]))
+        print("%s  adgangskode: %s" % (argv[2], pw))
+    elif cmd == "user" and action == "del":
+        db.execute("DELETE FROM users WHERE email=?", (argv[2],))
+        db.execute("DELETE FROM admins WHERE email=?", (argv[2],))
+        db.execute("DELETE FROM passkeys WHERE email=?", (argv[2],))
+        db.execute("DELETE FROM totp WHERE email=?", (argv[2],))
+    elif cmd == "user" and action == "reset2fa":
+        db.execute("DELETE FROM passkeys WHERE email=?", (argv[2],))
+        db.execute("DELETE FROM totp WHERE email=?", (argv[2],))
+    elif cmd == "alias" and action == "add":
+        db.execute("INSERT OR IGNORE INTO aliases VALUES(?,?)", (argv[2], argv[3]))
+    elif cmd == "alias" and action == "del":
+        db.execute("DELETE FROM aliases WHERE source=? AND destination=?", (argv[2], argv[3]))
+    elif cmd == "admin" and action == "add":
+        db.execute("INSERT OR IGNORE INTO admins VALUES(?)", (argv[2],))
+    elif cmd == "admin" and action == "del":
+        db.execute("DELETE FROM admins WHERE email=?", (argv[2],))
+    elif cmd == "smtp" and action == "add" and len(argv) == 7:
+        mplib.save_smtp_account(db, *argv[2:7])
+    elif cmd == "smtp" and action == "del" and len(argv) == 3:
+        mplib.del_smtp_account(db, argv[2])
+    elif cmd == "sender" and action == "add" and len(argv) == 4:
+        mplib.save_smtp_sender(db, argv[2], argv[3])
+    elif cmd == "sender" and action == "del" and len(argv) == 3:
+        db.execute("DELETE FROM smtp_senders WHERE sender=?", (argv[2].strip().lower(),))
+    else:
+        print(__doc__)
+        return 1
+    db.commit()
+    write_maps(db)
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

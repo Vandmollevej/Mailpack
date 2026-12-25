@@ -1,0 +1,30 @@
+#!/bin/sh
+# Administration: mp domain add|del <domain>
+#                 mp user add|passwd|del <email> [adgangskode]
+#                 mp alias add|del <alias> <modtager>
+#                 mp list
+DB=/data/db/mailpack.sqlite
+q() { sqlite3 "$DB" "$@"; }
+esc() { printf '%s' "$1" | sed "s/'/''/g"; }
+hash() { printf '{SHA512-CRYPT}%s' "$(openssl passwd -6 "$1")"; }
+
+case "$1 $2" in
+  "domain add") q "INSERT OR IGNORE INTO domains VALUES('$(esc "$3")')" ;;
+  "domain del") q "DELETE FROM domains WHERE domain='$(esc "$3")'" ;;
+  "user add")
+    pw="$4"; [ -z "$pw" ] && pw=$(head -c 12 /dev/urandom | base64 | tr -d '/+=' | cut -c1-12)
+    q "INSERT INTO users(email,password) VALUES('$(esc "$3")','$(esc "$(hash "$pw")")')"
+    echo "$3  adgangskode: $pw" ;;
+  "user passwd")
+    pw="$4"; [ -z "$pw" ] && pw=$(head -c 12 /dev/urandom | base64 | tr -d '/+=' | cut -c1-12)
+    q "UPDATE users SET password='$(esc "$(hash "$pw")")' WHERE email='$(esc "$3")'"
+    echo "$3  adgangskode: $pw" ;;
+  "user del") q "DELETE FROM users WHERE email='$(esc "$3")'" ;;
+  "alias add") q "INSERT OR IGNORE INTO aliases VALUES('$(esc "$3")','$(esc "$4")')" ;;
+  "alias del") q "DELETE FROM aliases WHERE source='$(esc "$3")' AND destination='$(esc "$4")'" ;;
+  "list "*|"list ")
+    echo "-- domæner"; q "SELECT domain FROM domains"
+    echo "-- brugere"; q "SELECT email, CASE WHEN password='' THEN '(ingen adgangskode)' ELSE 'ok' END FROM users"
+    echo "-- aliaser"; q "SELECT source || ' -> ' || destination FROM aliases" ;;
+  *) sed -n '2,5p' "$0"; exit 1 ;;
+esac

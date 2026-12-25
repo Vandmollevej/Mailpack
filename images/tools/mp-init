@@ -1,0 +1,22 @@
+#!/bin/sh
+# Opretter database, mapper og selvsigneret certifikat ved første start.
+set -e
+DB=/data/db/mailpack.sqlite
+mkdir -p /data/db /data/dkim /srv/mail
+if [ ! -f "$DB" ]; then
+  sqlite3 "$DB" <<'SQL'
+CREATE TABLE domains(domain TEXT PRIMARY KEY);
+CREATE TABLE users(email TEXT PRIMARY KEY, password TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE aliases(source TEXT NOT NULL, destination TEXT NOT NULL, PRIMARY KEY(source, destination));
+SQL
+fi
+chmod 777 /data/db
+chmod 666 "$DB"
+chown -R 5000:5000 /srv/mail
+if [ ! -f /certs/fullchain.pem ] || [ ! -f /certs/privkey.pem ]; then
+  echo "Ingen certifikat fundet - laver selvsigneret til test"
+  openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
+    -keyout /certs/privkey.pem -out /certs/fullchain.pem \
+    -subj "/CN=${MAIL_HOSTNAME:-localhost}" 2>/dev/null
+  chmod 644 /certs/fullchain.pem /certs/privkey.pem
+fi

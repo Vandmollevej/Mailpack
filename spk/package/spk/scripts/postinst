@@ -1,0 +1,21 @@
+#!/bin/sh
+# Skriver indstillinger fra installationsguiden til Mailpacks konfigurationsfil
+VAR=${SYNOPKG_PKGVAR:-/var/packages/Mailpack/var}
+mkdir -p "$VAR"
+# Ved opdatering bevares de eksisterende indstillinger
+[ -f "$VAR/mailpack.conf" ] && exit 0
+cat > "$VAR/mailpack.conf" <<EOF
+HOSTNAME_FQDN="${pkgwizard_hostname:-mail.example.com}"
+MAIL_DOMAIN="${pkgwizard_domain:-example.com}"
+PORT_SMTP=${pkgwizard_port_smtp:-2525}
+PORT_SMTPS=${pkgwizard_port_smtps:-4465}
+PORT_SUBMISSION=${pkgwizard_port_submission:-5587}
+PORT_IMAP=${pkgwizard_port_imap:-1143}
+PORT_IMAPS=${pkgwizard_port_imaps:-9993}
+PORT_WEB=${pkgwizard_webport:-8088}
+RELAY_HOST="${pkgwizard_relay_host:-}"
+RELAY_LOGIN="${pkgwizard_relay_login:-}"
+RELAY_KEY="${pkgwizard_relay_key:-}"
+EOF
+chmod 600 "$VAR/mailpack.conf"
+exit 0

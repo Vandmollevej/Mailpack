@@ -1,0 +1,2 @@
+dbpath = @DATA@/mailpack.sqlite
+query = SELECT destination FROM aliases WHERE source = '%s'

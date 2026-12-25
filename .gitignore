@@ -1,0 +1,16 @@
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+BREVO-SMTP.md
+*.pem
+*.key
+*.p12
+
+# Build output
+dist/
+*.spk
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Standard start/stop/status-script for en DSM-pakke
+TARGET=/var/packages/Mailpack/target
+VAR=/var/packages/Mailpack/var
+export TARGET VAR
+
+case "$1" in
+  start)
+    "$TARGET/bin/mp-service" start
+    exit 0
+    ;;
+  stop)
+    "$TARGET/bin/mp-service" stop
+    exit 0
+    ;;
+  status)
+    "$TARGET/bin/mp-service" status && exit 0
+    exit 3
+    ;;
+  log)
+    echo "$VAR/log/dovecot.log"
+    exit 0
+    ;;
+  *)
+    exit 1
+    ;;
+esac
